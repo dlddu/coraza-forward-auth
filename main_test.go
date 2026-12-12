@@ -47,6 +47,12 @@ func TestVerdicts(t *testing.T) {
 		{"xss in query", "GET", "/?x=%3Cscript%3Ealert(1)%3C/script%3E", "", http.StatusForbidden},
 		{"path traversal", "GET", "/?f=../../../../etc/passwd", "", http.StatusForbidden},
 		{"sqli in body", "POST", "/login", "user=admin%27%20OR%201%3D1--&pw=x", http.StatusForbidden},
+		// 홈랩 REST API 가 쓰는 메서드(911100 오탐이던 것)
+		{"patch", "PATCH", "/api/todos/personal/12", "", http.StatusOK},
+		{"delete", "DELETE", "/api/sessions/8a78e2bc52d0f8006180aea6f14b19c8", "", http.StatusOK},
+		{"put", "PUT", "/api/items/3", "", http.StatusOK},
+		// CRS 가 원래 막는 메서드는 그대로 막는다
+		{"trace", "TRACE", "/", "", http.StatusForbidden},
 	}
 	on := newTestServer(t, "On")
 	detect := newTestServer(t, "DetectionOnly")
@@ -110,5 +116,39 @@ func TestConcurrentRequestsShareOneWAF(t *testing.T) {
 	}
 	if ok != 32 || blocked != 32 {
 		t.Fatalf("ok=%d blocked=%d, want 32/32", ok, blocked)
+	}
+}
+
+// drop 의 파일 조각 업로드: PUT + application/octet-stream (920420 오탐이던 것).
+func TestOctetStreamUploadAllowed(t *testing.T) {
+	s := newTestServer(t, "On")
+	r := forwardAuthRequest("PUT", "/u/tok/uploads/abc/key/files/0?offset=0", "")
+	r.Header.Set("Content-Type", "application/octet-stream")
+	rec := httptest.NewRecorder()
+	s.handleAuth(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", rec.Code)
+	}
+	// 허용 목록에 없는 Content-Type 은 여전히 막힌다.
+	r = forwardAuthRequest("PUT", "/api/items/3", "")
+	r.Header.Set("Content-Type", "application/x-evil")
+	rec = httptest.NewRecorder()
+	s.handleAuth(rec, r)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unknown content type: got %d, want 403", rec.Code)
+	}
+}
+
+func TestSetupAndExclusionDirectives(t *testing.T) {
+	c := config{mode: "On", maxBodyBytes: 1 << 20,
+		exclusions: "SecRuleRemoveById 930130"}
+	s, err := newServer(c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleAuth(rec, forwardAuthRequest("GET", "/.env", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("930130 removed: got %d, want 200", rec.Code)
 	}
 }

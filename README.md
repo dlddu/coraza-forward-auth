@@ -27,8 +27,9 @@ Traefik 의 Coraza WASM 플러그인은 라우터마다 CRS 를 따로 띄워 �
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `WAF_MODE` | `DetectionOnly` | `DetectionOnly`: 항상 200, 탐지만 기록. `On`: 이상 점수 초과 시 403 |
-| `WAF_EXTRA_DIRECTIVES_FILE` | (없음) | 추가 지시어 파일(오탐 예외 규칙 등) |
+| `WAF_MODE` | `DetectionOnly` | `DetectionOnly`: 항상 200, 탐지만 기록. `On`: 이상 점수 초과 시 403. 운영은 overlays/prod 에서 `On` |
+| `WAF_SETUP_DIRECTIVES` | (없음) | CRS 규칙 **앞**에 넣을 지시어(예: `SecAction ... setvar:tx.*` 로 CRS 변수 조정) |
+| `WAF_EXCLUSION_DIRECTIVES` | (없음) | CRS 규칙 **뒤**에 넣을 지시어(예: `SecRuleRemoveById 930130`) |
 | `WAF_MAX_BODY_BYTES` | `1048576` | 검사할 바디 최대 크기. 넘는 부분은 검사하지 않고 통과 |
 | `PORT` | `8080` | |
 
@@ -63,3 +64,14 @@ spec:
 | 추가 6,000건 · 동시 128 | 77~88MiB |
 
 그래서 requests 96Mi · limit 256Mi 로 시작한다.
+
+## CRS 기본값에서 바꾼 것
+
+홈랩 앱들의 실제 요청에 맞춰 넓혔다(코드의 `directives()`).
+
+- 허용 메서드에 `PUT PATCH DELETE` 추가 — REST API(pocket-aide·dear-baby 등). 기본값이면 규칙 911100 오탐.
+- 허용 Content-Type 에 `application/octet-stream` 추가 — drop 의 파일 조각 업로드. 기본값이면 규칙 920420 오탐.
+
+차단 모드로 바꾸기 전, 지난 7일 Traefik 액세스 로그의 고유 요청 1,802개를 On 으로 재생했다. 막힌 1,072개는
+모두 스캐너 요청(`/.env`, `*.sql`, `phpinfo.php` 등)이었고, 원래 2xx/3xx 였던 요청 중 막힌 것은 없었다.
+헤더는 로그에 없어 재생하지 못했다.

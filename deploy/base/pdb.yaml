@@ -1,0 +1,9 @@
+# 요청 경로에 끼는 서비스라(fail-closed) 자발적 축출(VPA Recreate·노드 드레인) 때 최소 하나는 남긴다.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coraza-forward-auth
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {}
