@@ -7,3 +7,19 @@ kind: Kustomization
 namespace: coraza-forward-auth
 resources:
   - ../../base
+patches:
+  # 운영은 차단 모드. 2026-12-12 지난 7일 실제 요청(고유 1,802개)을 On 으로 재생해
+  # 원래 2xx/3xx 였던 요청 중 막히는 것이 없음을 확인한 뒤 켰다.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: coraza-forward-auth
+      spec:
+        template:
+          spec:
+            containers:
+              - name: coraza-forward-auth
+                env:
+                  - name: WAF_MODE
+                    value: "On"

@@ -19,11 +19,11 @@ spec:
         seccompProfile:
           type: RuntimeDefault
         runAsNonRoot: true
-      # 두 파드가 한 노드에 몰리면 그 노드 하나로 둘 다 잃는다. 노드가 하나뿐이어도 뜨게 soft 로 둔다.
+      # 두 파드가 한 노드에 몰리면 그 노드 하나로 둘 다 잃는다(2026-12-12 soft 일 때 실제로 몰렸다).
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels: {}
       containers:
@@ -34,6 +34,7 @@ spec:
           image: ghcr.io/dlddu/coraza-forward-auth:bootstrap
           env:
             # DetectionOnly: 탐지만 로그·메트릭으로 남기고 항상 200. On: 이상 점수 초과 시 403.
+            # 운영은 overlays/prod 에서 On 으로 바꾼다(e2e 는 base 그대로 DetectionOnly).
             - name: WAF_MODE
               value: DetectionOnly
             # Go GC 가 컨테이너 limit 을 목표로 삼게 해, OOM 전에 먼저 힙을 줄이게 한다.

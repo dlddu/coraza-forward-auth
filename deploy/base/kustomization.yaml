@@ -12,6 +12,7 @@ kind: Kustomization
 resources:
   - deployment.yaml
   - service.yaml
+  - pdb.yaml
 labels:
   - includeSelectors: true
     pairs:

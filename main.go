@@ -50,7 +50,8 @@ var skipHeaders = map[string]bool{
 type config struct {
 	addr         string
 	mode         string // DetectionOnly | On
-	extraFile    string // 추가 지시어(예외 규칙) 파일, 없으면 ""
+	setup        string // CRS 규칙보다 앞에 넣을 지시어(tx 변수 조정 등)
+	exclusions   string // CRS 규칙 뒤에 넣을 지시어(SecRuleRemoveById 같은 예외)
 	maxBodyBytes int64
 }
 
@@ -58,7 +59,8 @@ func loadConfig() (config, error) {
 	c := config{
 		addr:         ":" + getenv("PORT", "8080"),
 		mode:         getenv("WAF_MODE", "DetectionOnly"),
-		extraFile:    os.Getenv("WAF_EXTRA_DIRECTIVES_FILE"),
+		setup:        os.Getenv("WAF_SETUP_DIRECTIVES"),
+		exclusions:   os.Getenv("WAF_EXCLUSION_DIRECTIVES"),
 		maxBodyBytes: 1 << 20,
 	}
 	if c.mode != "DetectionOnly" && c.mode != "On" {
@@ -83,8 +85,14 @@ func getenv(k, def string) string {
 
 // directives 는 WAF 설정이다. 요청 바디는 Traefik 이 forwardBody 로 넘긴 경우에만 들어오고,
 // 응답은 이 구조로는 볼 수 없으므로 끈다. 감사 로그는 파일로 쓰므로 끄고, 탐지는 콜백으로 남긴다.
+//
+// CRS 기본값 두 가지를 이 홈랩 앱들에 맞게 넓힌다(CRS 초기화 규칙 901 보다 먼저 정해야 한다).
+//   - 메서드: REST API 가 PUT·PATCH·DELETE 를 쓴다(기본은 GET HEAD POST OPTIONS — 규칙 911100).
+//   - Content-Type: 파일 조각 업로드가 application/octet-stream 으로 온다(규칙 920420).
+//
+// WAF_SETUP_DIRECTIVES 는 CRS 규칙 앞에, WAF_EXCLUSION_DIRECTIVES 는 뒤에 들어간다.
 func directives(c config) string {
-	return strings.Join([]string{
+	parts := []string{
 		"Include @coraza.conf-recommended",
 		"SecRuleEngine " + c.mode,
 		"SecRequestBodyAccess On",
@@ -94,8 +102,17 @@ func directives(c config) string {
 		"SecResponseBodyAccess Off",
 		"SecAuditEngine Off",
 		"Include @crs-setup-lts.conf.example",
-		"Include @owasp_crs_lts/*.conf",
-	}, "\n")
+		`SecAction "id:900200,phase:1,pass,t:none,nolog,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE'"`,
+		`SecAction "id:900220,phase:1,pass,t:none,nolog,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/octet-stream|'"`,
+	}
+	if c.setup != "" {
+		parts = append(parts, c.setup)
+	}
+	parts = append(parts, "Include @owasp_crs_lts/*.conf")
+	if c.exclusions != "" {
+		parts = append(parts, c.exclusions)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // txState 는 한 요청 동안 탐지된 규칙을 모은다. Coraza 의 에러 콜백은 트랜잭션 ID 만 주므로
@@ -119,9 +136,6 @@ func newWAF(c config, onMatch func(types.MatchedRule)) (coraza.WAF, error) {
 		WithRootFS(mergefs.Merge(lts.FS, corazaconf.FS)).
 		WithErrorCallback(onMatch).
 		WithDirectives(directives(c))
-	if c.extraFile != "" {
-		cfg = cfg.WithDirectivesFromFile(c.extraFile)
-	}
 	return coraza.NewWAF(cfg)
 }
 
