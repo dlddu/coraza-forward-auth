@@ -4,7 +4,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/coraza-forward-auth .
+# no_fs_access: Coraza 가 기동 때 임시 파일을 써 보지 않게 한다(루트 FS 가 읽기 전용).
+# 바디는 메모리 한도 안에서만 다루므로 디스크로 넘칠 일이 없다.
+RUN CGO_ENABLED=0 go build -tags no_fs_access -trimpath -ldflags="-s -w" -o /out/coraza-forward-auth .
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/coraza-forward-auth /coraza-forward-auth
