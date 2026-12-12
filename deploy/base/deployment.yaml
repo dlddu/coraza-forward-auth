@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coraza-forward-auth
+spec:
+  # Traefik forwardAuth 가 요청마다 부른다. 응답이 없으면 Traefik 이 원래 요청을 500 으로
+  # 끝내므로(fail-closed) 하나가 내려가도 버티게 둘 둔다.
+  replicas: 2
+  selector:
+    matchLabels: {}
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        runAsNonRoot: true
+      # 두 파드가 한 노드에 몰리면 그 노드 하나로 둘 다 잃는다. 노드가 하나뿐이어도 뜨게 soft 로 둔다.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {}
+      containers:
+        - name: coraza-forward-auth
+          # 태그의 단일 출처. main push 마다 CI 의 `pin` job 이 deploy 브랜치에서 이 자리를
+          # 커밋 SHA 로 고친다 — main 에 남는 값(`bootstrap` 포함)은 운영과 무관하다.
+          # 태그가 불변이므로 imagePullPolicy 는 기본값(IfNotPresent)이 옳다.
+          image: ghcr.io/dlddu/coraza-forward-auth:bootstrap
+          env:
+            # DetectionOnly: 탐지만 로그·메트릭으로 남기고 항상 200. On: 이상 점수 초과 시 403.
+            - name: WAF_MODE
+              value: DetectionOnly
+            # Go GC 가 컨테이너 limit 을 목표로 삼게 해, OOM 전에 먼저 힙을 줄이게 한다.
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  divisor: "1"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          # limit 은 VPA 가 건드리지 않는다(flux-cd-apps 의 VPA: controlledValues RequestsOnly).
+          # WAF 가 메모리를 넘치게 쓰면 이 파드만 OOM 으로 죽고 Traefik·노드는 다치지 않는다.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
